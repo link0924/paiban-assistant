@@ -1,0 +1,11 @@
+node_modules/
+dist/
+android/
+发布/
+.idea/
+.vscode/
+*.local
+*.log
+.DS_Store
+Thumbs.db
+prompt.md

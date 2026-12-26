@@ -1,0 +1,8 @@
+let counter = 0;
+
+/** 生成本地唯一 id，前缀用于区分员工、岗位、请假等数据 */
+export function createId(prefix: string): string {
+  counter += 1;
+  const random = Math.random().toString(36).slice(2, 8);
+  return `${prefix}-${Date.now().toString(36)}-${counter.toString(36)}${random}`;
+}
