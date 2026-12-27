@@ -4,6 +4,8 @@ import {
   CalendarX2,
   ChevronLeft,
   ChevronRight,
+  ClipboardPaste,
+  Columns3,
   Copy,
   Eraser,
   FileSpreadsheet,
@@ -11,12 +13,15 @@ import {
   Layers,
   LoaderCircle,
   Plus,
+  RefreshCw,
+  Rows3,
   Star,
   X,
 } from 'lucide-react';
 import type {
   DragPayload,
   Employee,
+  FillClipboard,
   LeaveRecord,
   Position,
   WeekSchedule,
@@ -53,6 +58,15 @@ interface ScheduleBoardProps {
   exportingExcel: boolean;
   canCopyPreviousWeek: boolean;
   onCopyPreviousWeek: () => void;
+  /** 复制填充模式：点班次选模板，再点格子粘贴或一键填满整行 / 整列 */
+  fillMode: boolean;
+  fillClipboard: FillClipboard | null;
+  onEnterFillMode: () => void;
+  onExitFillMode: () => void;
+  onFillCell: (positionId: string, date: string) => void;
+  onFillRow: () => void;
+  onFillColumn: () => void;
+  onClearFillTemplate: () => void;
   onAddPosition: (department?: string) => void;
   onEditPosition: (positionId: string) => void;
   onDragOverCell: (event: DragEvent<HTMLDivElement>, positionId: string, date: string) => void;
@@ -127,6 +141,14 @@ export function ScheduleBoard({
   exportingExcel,
   canCopyPreviousWeek,
   onCopyPreviousWeek,
+  fillMode,
+  fillClipboard,
+  onEnterFillMode,
+  onExitFillMode,
+  onFillCell,
+  onFillRow,
+  onFillColumn,
+  onClearFillTemplate,
   onAddPosition,
   onEditPosition,
   onDragOverCell,
@@ -150,6 +172,16 @@ export function ScheduleBoard({
   const groups = buildGroups(positions, departments);
   const employeeById = new Map(employees.map((employee) => [employee.id, employee]));
   const employeeOrder = new Map(employees.map((employee, index) => [employee.id, index]));
+
+  // 复制填充：当前模板员工与“整行 / 整列”定位
+  const fillEmployee = fillClipboard ? employeeById.get(fillClipboard.employeeId) : undefined;
+  const fillAnchor = fillMode && fillClipboard ? fillClipboard.anchor : null;
+  const fillAnchorPosition = fillAnchor
+    ? positions.find((position) => position.id === fillAnchor.positionId)
+    : undefined;
+  const fillAnchorDateLabel = fillAnchor
+    ? `${weekdayOfISO(fillAnchor.date)} ${formatMonthDayCN(fillAnchor.date)}`
+    : '';
 
   const leavesByDate = new Map<string, { leave: LeaveRecord; employee: Employee }[]>();
   for (const leave of leaves) {
@@ -260,7 +292,83 @@ export function ScheduleBoard({
         </div>
       </header>
 
-      {assignmentCount === 0 ? (
+      {fillMode ? (
+        <div className="board-info board-info--fill" role="region" aria-label="复制填充">
+          <span className="hint-icon fill-icon" aria-hidden="true">
+            <ClipboardPaste size={16} />
+          </span>
+          {fillClipboard && fillEmployee ? (
+            <>
+              <div className="hint-copy fill-copy">
+                <strong>
+                  模板：{fillEmployee.name}
+                  {fillClipboard.time ? ` · ${fillClipboard.time}` : ''}
+                  {fillClipboard.early ? ' · 提前到店' : ''}
+                </strong>
+                <span>
+                  {fillAnchor
+                    ? `点任意格子粘贴，可连续点多个；整行 / 整列按当前定位「${
+                        fillAnchorPosition ? getPositionLabel(fillAnchorPosition) : '岗位'
+                      } · ${fillAnchorDateLabel}」填充`
+                    : '点任意格子粘贴，可连续点多个；粘贴一次后就能一键填满整行 / 整列'}
+                </span>
+              </div>
+              <div className="fill-actions">
+                <button
+                  type="button"
+                  className="btn-fill-act"
+                  onClick={onFillRow}
+                  disabled={!fillAnchor}
+                  title="把模板粘贴到当前定位所在的整行（周一至周日，跳过模板员工请假的日期）"
+                >
+                  <Rows3 size={14} aria-hidden="true" />
+                  填满整行
+                </button>
+                <button
+                  type="button"
+                  className="btn-fill-act"
+                  onClick={onFillColumn}
+                  disabled={!fillAnchor}
+                  title="把模板粘贴到当前定位所在日期的全部岗位（跳过模板员工请假的日期）"
+                >
+                  <Columns3 size={14} aria-hidden="true" />
+                  填满整列
+                </button>
+                <button
+                  type="button"
+                  className="btn-fill-act btn-fill-ghost"
+                  onClick={onClearFillTemplate}
+                  title="清空当前模板，重新选择"
+                >
+                  <RefreshCw size={13} aria-hidden="true" />
+                  换模板
+                </button>
+                <button type="button" className="btn-fill-done" onClick={onExitFillMode}>
+                  完成
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="hint-copy fill-copy">
+                <strong>复制填充：先选一个模板</strong>
+                <span>
+                  点一个已排班的班次（连时间段、提前到店一起复制），或点左侧员工（只复制姓名）
+                </span>
+              </div>
+              <div className="fill-actions">
+                <button
+                  type="button"
+                  className="btn-fill-done btn-fill-cancel"
+                  onClick={onExitFillMode}
+                >
+                  取消
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      ) : assignmentCount === 0 ? (
         <div className="board-info board-info--hint">
           <span className="hint-icon" aria-hidden="true">
             <Hand size={16} />
@@ -269,11 +377,14 @@ export function ScheduleBoard({
             <strong>从左侧拖入员工开始排班</strong>
             <span>
               拖到「请假」行登记请假 · 点班次左上角 ☆ 设提前到店 · 点击班次设置时间段
-              <em className="hint-touch"> · 平板上长按班次或员工卡，再拖到目标格子</em>
+              <em className="hint-touch">
+                {' '}
+                · 平板横向一拖即可拖动班次 / 员工卡，上下滑动可滚动；点「复制填充」可快速填表
+              </em>
             </span>
           </div>
-          {canCopyPreviousWeek && (
-            <div className="hint-actions">
+          <div className="hint-actions">
+            {canCopyPreviousWeek && (
               <button
                 type="button"
                 className="btn-copy"
@@ -283,8 +394,17 @@ export function ScheduleBoard({
                 <Copy size={14} />
                 沿用上周
               </button>
-            </div>
-          )}
+            )}
+            <button
+              type="button"
+              className="btn-fill-toggle"
+              onClick={onEnterFillMode}
+              title="复制一个班次或员工，连续点击格子快速粘贴；还可一键填满整行 / 整列"
+            >
+              <ClipboardPaste size={14} aria-hidden="true" />
+              复制填充
+            </button>
+          </div>
         </div>
       ) : (
         <div className="board-info board-info--summary">
@@ -301,6 +421,15 @@ export function ScheduleBoard({
               </span>
             </>
           )}
+          <button
+            type="button"
+            className="btn-fill-toggle"
+            onClick={onEnterFillMode}
+            title="复制一个班次或员工，连续点击格子快速粘贴；还可一键填满整行 / 整列"
+          >
+            <ClipboardPaste size={14} aria-hidden="true" />
+            复制填充
+          </button>
         </div>
       )}
 
@@ -308,6 +437,8 @@ export function ScheduleBoard({
         ref={scrollRef}
         className={`schedule-scroll ${isDragging ? 'is-dragging' : ''} ${
           spotlightActive ? 'is-spotlighting' : ''
+        } ${fillMode ? 'is-fill-mode' : ''} ${
+          fillMode && fillClipboard ? 'has-fill-template' : ''
         }`}
       >
         <div className="schedule-inner">
@@ -465,6 +596,11 @@ export function ScheduleBoard({
                         employee && spotlightEmployeeId && employee.id === spotlightEmployeeId,
                       );
                       const isEarly = Boolean(assignment?.early);
+                      const isFillAnchor = Boolean(
+                        fillAnchor &&
+                          fillAnchor.positionId === position.id &&
+                          fillAnchor.date === date,
+                      );
 
                       return (
                         <div
@@ -476,11 +612,15 @@ export function ScheduleBoard({
                             isWeekend ? 'is-weekend' : '',
                             isTarget ? 'is-drop-target' : '',
                             isSpotlightMatch ? 'has-spotlight-match' : '',
+                            isFillAnchor ? 'is-fill-anchor' : '',
                           ]
                             .filter(Boolean)
                             .join(' ')}
                           data-drop-cell-position={position.id}
                           data-drop-cell-date={date}
+                          onClick={() => {
+                            if (fillMode) onFillCell(position.id, date);
+                          }}
                           onDragOver={(event) => onDragOverCell(event, position.id, date)}
                           onDragLeave={(event) => onDragLeaveCell(event, position.id, date)}
                           onDrop={(event) => onDropCell(event, position.id, date)}
@@ -495,30 +635,38 @@ export function ScheduleBoard({
                                 } ${isSpotlightMatch ? 'is-spotlight-match' : ''} ${
                                   isEarly ? 'is-early' : ''
                                 }`}
-                                draggable
-                                data-touch-drag="cell"
+                                draggable={!fillMode}
+                                data-touch-drag={fillMode ? undefined : 'cell'}
+                                data-touch-mode="axis"
                                 data-employee-id={employee.id}
                                 data-position-id={position.id}
                                 data-date={date}
-                                data-touch-delay="240"
                                 onDragStart={(event) =>
                                   onDragStartCell(event, employee.id, position.id, date)
                                 }
                                 onDragEnd={onDragEnd}
-                                onClick={() => onEditAssignment(weekKey, position.id, date)}
+                                onClick={() => {
+                                  if (fillMode) return; // 复制填充模式下由格子统一处理「选模板 / 粘贴」
+                                  onEditAssignment(weekKey, position.id, date);
+                                }}
                                 onKeyDown={(event) => {
                                   if (event.key === 'Enter' || event.key === ' ') {
                                     event.preventDefault();
-                                    onEditAssignment(weekKey, position.id, date);
+                                    if (fillMode) onFillCell(position.id, date);
+                                    else onEditAssignment(weekKey, position.id, date);
                                   }
                                 }}
                                 role="button"
                                 tabIndex={0}
-                                title={`${employee.name}${
-                                  assignment.time ? `（${assignment.time}）` : ''
-                                }${
-                                  isEarly ? ' · 提前到店' : ''
-                                } · 拖动可移动/交换，点击可设置时间段（平板长按后再拖动）`}
+                                title={
+                                  fillMode
+                                    ? `点击${fillClipboard ? '粘贴到这里' : '选为填充模板'}`
+                                    : `${employee.name}${
+                                        assignment.time ? `（${assignment.time}）` : ''
+                                      }${
+                                        isEarly ? ' · 提前到店' : ''
+                                      } · 拖动可移动/交换，点击可设置时间段（平板横向一拖即可）`
+                                }
                                 aria-label={`${getPositionLabel(position)}，${weekdayOfISO(
                                   date,
                                 )} ${formatMonthDayCN(date)}，${employee.name}${
@@ -536,6 +684,7 @@ export function ScheduleBoard({
                                 type="button"
                                 className={`early-toggle ${isEarly ? 'is-active' : ''}`}
                                 onClick={(event) => {
+                                  if (fillMode) return;
                                   event.stopPropagation();
                                   onToggleEarly(position.id, date);
                                 }}
@@ -566,6 +715,7 @@ export function ScheduleBoard({
                                 type="button"
                                 className="assign-remove"
                                 onClick={(event) => {
+                                  if (fillMode) return;
                                   event.stopPropagation();
                                   onRemoveAssignment(position.id, date);
                                 }}
@@ -577,6 +727,13 @@ export function ScheduleBoard({
                                 <X size={11} strokeWidth={2.7} />
                               </button>
                             </div>
+                          ) : fillMode ? (
+                            fillClipboard ? (
+                              <span className="cell-empty" aria-hidden="true">
+                                <ClipboardPaste size={12} strokeWidth={2.2} />
+                                粘贴
+                              </span>
+                            ) : null
                           ) : (
                             <span className="cell-empty" aria-hidden="true">
                               <Plus size={13} strokeWidth={2.3} />

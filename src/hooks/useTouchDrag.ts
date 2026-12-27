@@ -2,14 +2,16 @@ import { useEffect, useRef } from 'react';
 import type { DragPayload, EmploymentType } from '../types';
 
 /**
- * 平板 / 触屏上的拖拽实现。
+ * 平板 / 触屏上的拖拽实现（无需长按）。
  *
  * 桌面端继续使用浏览器原生 HTML5 拖拽（鼠标操作完全不变）；
- * 触屏端用 Touch Events 自己实现一套：
- * - 员工卡右侧的拖动手柄（≡）：按住移动即可拖动；
- * - 员工卡其他位置、排班卡片：长按约 0.24 秒后再移动才进入拖拽，避免和页面滚动冲突；
- * - 进入拖拽后阻止页面滚动，跟随手指显示浮层，并按 elementFromPoint 实时找落点；
- * - 拖动过程中不会触发点击（星标 / 删除 / 打开时间弹窗）。
+ * 触屏端用 Touch Events 实现两套手势：
+ * - `free`（员工卡右侧 ≡ 手柄）：按住移动即拖，任意方向；
+ * - `axis`（员工卡空白处、排班卡片）：横向一拖立即进入拖拽（之后可移向任意方向）；
+ *   上下滑动则交还给页面滚动，所以名单和排班表仍然可以正常上下滑。
+ *
+ * 进入拖拽后阻止页面滚动，跟随手指显示浮层，并按 elementFromPoint 实时找落点；
+ * 拖动过程中不会触发点击（星标 / 删除 / 打开时间弹窗）。
  */
 
 export type TouchDropHit =
@@ -31,25 +33,27 @@ interface UseTouchDragOptions {
   onDrop: (payload: DragPayload, hit: TouchDropHit) => void;
 }
 
-/** 长按激活拖拽前允许的手指抖动范围（px）；超过则视为滚动并放弃拖拽 */
-const LONG_PRESS_TOLERANCE = 10;
-/** 从手柄直接拖动时的启动距离（px） */
+/** 手柄直接拖动时的启动距离（px） */
 const HANDLE_START_DISTANCE = 4;
+/** 卡片横向拖动启动距离（px） */
+const AXIS_DRAG_START = 6;
+/** 卡片上下滑动的判定距离（px），超过后交还给页面滚动 */
+const AXIS_SCROLL_START = 8;
 /** 拖动到滚动容器边缘多少像素内开始自动滚动 */
 const AUTO_SCROLL_MARGIN = 30;
 const AUTO_SCROLL_MAX_SPEED = 12;
 
+type TouchDragMode = 'axis' | 'free';
+
 interface PendingGesture {
   identifier: number;
   payload: DragPayload;
+  mode: TouchDragMode;
   startX: number;
   startY: number;
   x: number;
   y: number;
-  /** 激活所需的长按毫秒数；0 表示移动即拖（手柄） */
-  delay: number;
   active: boolean;
-  timer: number | null;
   ghost: HTMLDivElement | null;
   lastKey: string | null;
   lastPool: EmploymentType | null;
@@ -124,13 +128,6 @@ export function useTouchDrag(options: UseTouchDragOptions): void {
   useEffect(() => {
     let pending: PendingGesture | null = null;
     let rafId = 0;
-
-    function clearTimer(gesture: PendingGesture) {
-      if (gesture.timer !== null) {
-        window.clearTimeout(gesture.timer);
-        gesture.timer = null;
-      }
-    }
 
     function stopAutoScroll() {
       if (rafId) {
@@ -251,7 +248,6 @@ export function useTouchDrag(options: UseTouchDragOptions): void {
     function activate(gesture: PendingGesture) {
       if (gesture.active) return;
       gesture.active = true;
-      clearTimer(gesture);
       optionsRef.current.onChange(gesture.payload);
       createGhost(gesture);
       try {
@@ -265,7 +261,6 @@ export function useTouchDrag(options: UseTouchDragOptions): void {
 
     /** 结束或取消当前手势；active 的手势需要通知上层清理拖拽状态 */
     function cleanup(gesture: PendingGesture) {
-      clearTimer(gesture);
       stopAutoScroll();
       removeGhost(gesture);
       if (pending === gesture) pending = null;
@@ -312,29 +307,19 @@ export function useTouchDrag(options: UseTouchDragOptions): void {
       }
 
       const touch = event.touches[0];
-      const gesture: PendingGesture = {
+      pending = {
         identifier: touch.identifier,
         payload,
+        mode: source.dataset.touchMode === 'axis' ? 'axis' : 'free',
         startX: touch.clientX,
         startY: touch.clientY,
         x: touch.clientX,
         y: touch.clientY,
-        delay: Math.max(0, Number(source.dataset.touchDelay ?? '0') || 0),
         active: false,
-        timer: null,
         ghost: null,
         lastKey: null,
         lastPool: null,
       };
-      pending = gesture;
-
-      // 排班卡片、员工卡空白处需要长按后才进入拖拽；手柄 delay 为 0，移动即拖
-      if (gesture.delay > 0) {
-        gesture.timer = window.setTimeout(() => {
-          gesture.timer = null;
-          if (pending === gesture && !gesture.active) activate(gesture);
-        }, gesture.delay);
-      }
     }
 
     function onTouchMove(event: TouchEvent) {
@@ -350,13 +335,22 @@ export function useTouchDrag(options: UseTouchDragOptions): void {
       const y = touch.clientY;
 
       if (!gesture.active) {
-        const distance = Math.hypot(x - gesture.startX, y - gesture.startY);
-        if (gesture.delay > 0) {
-          // 还没到长按时间就移动了：当作页面滚动，放弃拖拽
-          if (distance > LONG_PRESS_TOLERANCE) cleanup(gesture);
+        const dx = x - gesture.startX;
+        const dy = y - gesture.startY;
+        const absX = Math.abs(dx);
+        const absY = Math.abs(dy);
+
+        if (gesture.mode === 'axis') {
+          // 先判断是不是上下滑动：是的话交给页面滚动，不启动拖拽
+          if (absY >= AXIS_SCROLL_START && absY > absX) {
+            cleanup(gesture);
+            return;
+          }
+          // 横向移动达到阈值才进入拖拽（进入后可移向任意方向）
+          if (absX < AXIS_DRAG_START || absX < absY) return;
+        } else if (Math.hypot(dx, dy) < HANDLE_START_DISTANCE) {
           return;
         }
-        if (distance < HANDLE_START_DISTANCE) return;
         gesture.x = x;
         gesture.y = y;
         activate(gesture);
@@ -399,7 +393,7 @@ export function useTouchDrag(options: UseTouchDragOptions): void {
     }
 
     function onContextMenu(event: MouseEvent) {
-      // 长按拖拽期间不弹出系统右键 / 文字菜单
+      // 拖拽期间不弹出系统右键 / 文字菜单
       if (pending?.active) event.preventDefault();
     }
 

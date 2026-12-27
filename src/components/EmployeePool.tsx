@@ -16,6 +16,10 @@ interface EmployeePoolProps {
   type: EmploymentType;
   employees: Employee[];
   dragPayload: DragPayload | null;
+  /** 复制填充模式：点击员工卡选择为模板，禁用拖拽 */
+  fillMode: boolean;
+  fillSelectedId: string | null;
+  onPickFillEmployee: (employee: Employee) => void;
   isDropAvailable: boolean;
   isDropTarget: boolean;
   onAdd: () => void;
@@ -64,6 +68,9 @@ export function EmployeePool({
   type,
   employees,
   dragPayload,
+  fillMode,
+  fillSelectedId,
+  onPickFillEmployee,
   isDropAvailable,
   isDropTarget,
   onAdd,
@@ -81,6 +88,7 @@ export function EmployeePool({
     'panel',
     'pool-panel',
     `pool-panel--${type}`,
+    fillMode ? 'is-fill-mode' : '',
     isDropAvailable ? 'is-drop-available' : '',
     isDropTarget ? 'is-drop-target' : '',
   ]
@@ -135,19 +143,39 @@ export function EmployeePool({
             return (
               <div
                 key={employee.id}
-                className={`employee-card ${isDragging ? 'is-dragging' : ''}`}
+                className={`employee-card ${isDragging ? 'is-dragging' : ''} ${
+                  fillSelectedId === employee.id ? 'is-fill-source' : ''
+                }`}
                 data-employee-id={employee.id}
               >
                 <div
                   className="employee-card__drag"
-                  draggable
-                  data-touch-drag="pool"
+                  draggable={!fillMode}
+                  data-touch-drag={fillMode ? undefined : 'pool'}
+                  data-touch-mode="axis"
                   data-employee-id={employee.id}
                   data-from-type={type}
-                  data-touch-delay="220"
                   onDragStart={(event) => onDragStartEmployee(event, employee)}
                   onDragEnd={onDragEnd}
-                  title={`${employee.name}（${dragHint}；平板长按卡片或拖右侧手柄）`}
+                  onClick={fillMode ? () => onPickFillEmployee(employee) : undefined}
+                  onKeyDown={
+                    fillMode
+                      ? (event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            onPickFillEmployee(employee);
+                          }
+                        }
+                      : undefined
+                  }
+                  role={fillMode ? 'button' : undefined}
+                  tabIndex={fillMode ? 0 : undefined}
+                  aria-label={fillMode ? `选择 ${employee.name} 作为填充模板` : undefined}
+                  title={
+                    fillMode
+                      ? `点击选择 ${employee.name} 作为填充模板`
+                      : `${employee.name}（${dragHint}；平板横向拖动卡片或拖右侧手柄）`
+                  }
                 >
                   <Avatar name={employee.name} size={34} />
                   <div className="employee-info">
@@ -155,10 +183,11 @@ export function EmployeePool({
                   </div>
                   <span
                     className="drag-handle"
-                    data-touch-drag="pool"
+                    data-touch-drag={fillMode ? undefined : 'pool'}
+                    data-touch-mode="free"
                     data-employee-id={employee.id}
                     data-from-type={type}
-                    title={`按住拖动 ${employee.name}`}
+                    title={`按住拖动 ${employee.name}（任意方向）`}
                   >
                     <GripVertical size={15} className="drag-grip" aria-hidden="true" />
                   </span>

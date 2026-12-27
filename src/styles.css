@@ -1029,6 +1029,246 @@ button:disabled {
   color: #a33f34;
 }
 
+/* ==========================================================================
+   复制填充：复制一个班次 / 员工为模板，连续点格子粘贴，或一键填满整行 / 整列
+   ========================================================================== */
+
+.btn-fill-toggle,
+.btn-fill-act,
+.btn-fill-done {
+  flex: none;
+  height: 30px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border-radius: 9px;
+  font-size: 11.5px;
+  font-weight: 690;
+  white-space: nowrap;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease,
+    box-shadow 0.16s ease, filter 0.16s ease;
+}
+
+.btn-fill-toggle {
+  border: 1px solid #bfd9cb;
+  background: #fff;
+  color: var(--green);
+  box-shadow: 0 2px 5px -4px rgba(30, 80, 60, 0.25);
+}
+
+.board-info--summary .btn-fill-toggle {
+  margin-left: auto;
+}
+
+.btn-fill-toggle:hover {
+  background: var(--green);
+  border-color: var(--green);
+  color: #fff;
+}
+
+.btn-fill-toggle svg,
+.btn-fill-act svg,
+.btn-fill-done svg {
+  flex: none;
+}
+
+.board-info--fill {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px 10px;
+  padding: 7px 8px 7px 10px;
+  background: #f1f7f3;
+  border: 1px solid #c9e0d2;
+  box-shadow: 0 0 0 3px rgba(32, 103, 77, 0.06);
+}
+
+.fill-icon {
+  background: var(--green);
+  color: #fff;
+  box-shadow: none;
+}
+
+.fill-copy {
+  flex: 1 1 220px;
+}
+
+.fill-copy strong {
+  color: #1d4a38;
+}
+
+.fill-actions {
+  flex: none;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.btn-fill-act {
+  border: 1px solid #d7d1c5;
+  background: #fff;
+  color: var(--ink-2);
+}
+
+.btn-fill-act:hover:not(:disabled) {
+  border-color: #bfd9cb;
+  color: var(--green);
+  box-shadow: 0 4px 10px -8px rgba(24, 35, 29, 0.3);
+}
+
+.btn-fill-act:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.btn-fill-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.btn-fill-ghost:hover:not(:disabled) {
+  border-color: #dcd6cb;
+  background: #fff;
+  color: var(--ink-2);
+  box-shadow: none;
+}
+
+.btn-fill-done {
+  border: 1px solid #1d5f46;
+  background: linear-gradient(180deg, #2c7a5c 0%, #20674d 100%);
+  color: #fff;
+  box-shadow: 0 5px 10px -7px rgba(32, 103, 77, 0.65);
+}
+
+.btn-fill-done:hover {
+  filter: brightness(1.05);
+}
+
+.btn-fill-cancel {
+  border-color: #dcd6cb;
+  background: #fff;
+  color: var(--ink-2);
+  box-shadow: none;
+}
+
+.btn-fill-cancel:hover {
+  filter: none;
+  background: #f7f5f0;
+}
+
+/* 填充模式：格子变成可点选的粘贴目标，星标 / 删除 / 请假 / 岗位编辑暂时收起 */
+.schedule-scroll.is-fill-mode .schedule-cell {
+  cursor: pointer;
+}
+
+.schedule-scroll.is-fill-mode .schedule-cell:hover {
+  border-style: solid;
+  border-color: var(--green);
+  background: #fff;
+  box-shadow: 0 0 0 2px rgba(32, 103, 77, 0.16);
+}
+
+.schedule-scroll.is-fill-mode .assign-card {
+  cursor: copy;
+}
+
+.schedule-scroll.is-fill-mode .assign-card:hover {
+  border-color: var(--green);
+  box-shadow: 0 3px 8px -4px rgba(32, 103, 77, 0.35);
+}
+
+.schedule-scroll.is-fill-mode .early-toggle,
+.schedule-scroll.is-fill-mode .assign-remove {
+  display: none;
+}
+
+.schedule-scroll.is-fill-mode .row-label,
+.schedule-scroll.is-fill-mode .dept-add,
+.schedule-scroll.is-fill-mode .leave-cell {
+  pointer-events: none;
+}
+
+.schedule-scroll.is-fill-mode .leave-cell {
+  opacity: 0.65;
+}
+
+.schedule-scroll.is-fill-mode.has-fill-template .schedule-cell.is-empty {
+  border-color: color-mix(in srgb, var(--row-accent) 55%, transparent);
+  background: color-mix(in srgb, var(--row-tint) 30%, #fff);
+}
+
+.schedule-scroll.is-fill-mode.has-fill-template .schedule-cell.is-empty .cell-empty {
+  opacity: 0.9;
+}
+
+.schedule-cell.is-fill-anchor {
+  border-style: solid !important;
+  border-color: var(--green) !important;
+  background: #fff !important;
+  box-shadow: 0 0 0 2px rgba(32, 103, 77, 0.24) !important;
+}
+
+.schedule-cell.is-fill-anchor .assign-card {
+  border-color: var(--green);
+}
+
+.pool-panel.is-fill-mode .drag-handle,
+.pool-panel.is-fill-mode .employee-edit {
+  display: none;
+}
+
+.pool-panel.is-fill-mode .employee-card__drag {
+  padding-right: 12px;
+  cursor: copy;
+}
+
+.pool-panel.is-fill-mode .employee-card:hover {
+  border-color: #b9d5c5;
+  background: #fff;
+}
+
+.pool-panel.is-fill-mode .employee-card__drag:hover {
+  box-shadow: none;
+}
+
+.employee-card.is-fill-source {
+  border-color: var(--green);
+  background: #fff;
+  box-shadow: 0 0 0 2px rgba(32, 103, 77, 0.22);
+}
+
+/* 触屏：卡片横向拖动由脚本接管，上下滑动仍交给页面滚动 */
+@media (hover: none), (pointer: coarse) {
+  .assign-card,
+  .employee-card__drag {
+    touch-action: pan-y;
+  }
+
+  .btn-fill-toggle,
+  .btn-fill-act,
+  .btn-fill-done {
+    height: 38px;
+    padding: 0 12px;
+    border-radius: 10px;
+    font-size: 12.5px;
+  }
+
+  .btn-fill-toggle {
+    height: 36px;
+  }
+
+  .btn-copy {
+    height: 36px;
+    padding: 0 12px;
+    font-size: 12.5px;
+  }
+}
+
 /* 排班表滚动区与网格 */
 .schedule-scroll {
   flex: 1;

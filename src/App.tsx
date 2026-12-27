@@ -4,6 +4,7 @@ import type {
   DragPayload,
   Employee,
   EmploymentType,
+  FillClipboard,
   LeaveRecord,
   Position,
   RowColorKey,
@@ -43,6 +44,13 @@ import {
   updateAssignmentTime,
 } from './lib/schedule';
 import { computeMonthlyStats } from './lib/stats';
+import {
+  buildFillAssignment,
+  getFillColumnTargets,
+  getFillRowTargets,
+  isEmployeeOnLeave,
+  splitFillTargetsByLeave,
+} from './lib/fill';
 import { loadAppData, saveAppData } from './lib/storage';
 import { AssignmentModal } from './components/AssignmentModal';
 import { ConfirmDialog } from './components/ConfirmDialog';
@@ -110,6 +118,8 @@ export default function App() {
   const [assignmentModal, setAssignmentModal] = useState<AssignmentModalState | null>(null);
   const [leaveDate, setLeaveDate] = useState<string | null>(null);
   const [spotlightEmployeeId, setSpotlightEmployeeId] = useState<string | null>(null);
+  const [fillMode, setFillMode] = useState(false);
+  const [fillClipboard, setFillClipboard] = useState<FillClipboard | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [exportingExcel, setExportingExcel] = useState(false);
 
@@ -555,6 +565,9 @@ export default function App() {
     setWeekStart(monday);
     setStatsMonth(getMonthForWeek(monday, today));
     setSpotlightEmployeeId(null);
+    // 切换周时退出复制填充，避免模板 / 定位停留在上一周
+    setFillMode(false);
+    setFillClipboard(null);
   }
 
   function goPrevWeek() {
@@ -579,6 +592,8 @@ export default function App() {
       tone: 'danger',
       onConfirm: () => {
         setSchedules((prev) => clearWeekAssignments(prev, weekKey));
+        setFillMode(false);
+        setFillClipboard(null);
         pushToast('已清空本周排班，请假登记已保留', 'info');
       },
     });
@@ -634,6 +649,140 @@ export default function App() {
         : `已沿用上周排班，共 ${copiedCount} 个班次`,
       'success',
     );
+  }
+
+  // ---- 复制填充：复制一个班次 / 员工作为模板，连续点格子粘贴，或一键填满整行 / 整列 ----
+  function enterFillMode() {
+    clearDragState();
+    setSpotlightEmployeeId(null);
+    setFillClipboard(null);
+    setFillMode(true);
+  }
+
+  function exitFillMode() {
+    setFillMode(false);
+    setFillClipboard(null);
+  }
+
+  /** 清空当前模板，重新选择（仍停留在填充模式） */
+  function clearFillTemplate() {
+    setFillClipboard(null);
+  }
+
+  /** 复制填充第 1 步：点左侧员工 → 以该员工为模板（只复制姓名） */
+  function handlePickFillEmployee(employee: Employee) {
+    if (!fillMode) return;
+    if (fillClipboard) {
+      pushToast('已有模板：点格子粘贴，或点「换模板」重新选择', 'info');
+      return;
+    }
+    setFillClipboard({ employeeId: employee.id, from: 'pool', anchor: null });
+  }
+
+  /** 复制填充：点排班格。还没有模板时选中已排班次作为模板；有模板时把模板粘贴到该格 */
+  function handleFillCell(positionId: string, date: string) {
+    if (!fillMode) return;
+    if (!fillClipboard) {
+      const existing = getAssignment(schedules, weekKey, positionId, date);
+      if (!existing) {
+        pushToast('请先点一个已排班的班次，或点左侧员工，作为模板', 'info');
+        return;
+      }
+      setFillClipboard({
+        employeeId: existing.employeeId,
+        time: existing.time,
+        early: existing.early,
+        from: 'card',
+        anchor: { positionId, date },
+      });
+      return;
+    }
+
+    const employee = employeeById.get(fillClipboard.employeeId);
+    if (!employee) {
+      pushToast('模板员工已不存在，请重新选择模板', 'warning');
+      setFillClipboard(null);
+      return;
+    }
+    if (!positionById.has(positionId)) return;
+    if (isEmployeeOnLeave(leaves, employee.id, date)) {
+      pushToast(
+        `${employee.name} 在${weekdayOfISO(date)}（${formatMonthDayCN(date)}）已登记请假，无法排班`,
+        'warning',
+      );
+      return;
+    }
+    setSchedules((prev) =>
+      setAssignment(prev, weekKey, positionId, date, buildFillAssignment(fillClipboard)),
+    );
+    setFillClipboard((prev) => (prev ? { ...prev, anchor: { positionId, date } } : prev));
+  }
+
+  /** 把模板批量写到若干格子（跳过模板员工请假的日期），返回实际写入 / 跳过的数量 */
+  function applyFillTargets(
+    targets: { positionId: string; date: string }[],
+    clip: FillClipboard,
+  ): { placed: number; skipped: number } {
+    const employee = employeeById.get(clip.employeeId);
+    if (!employee) {
+      pushToast('模板员工已不存在，请重新选择模板', 'warning');
+      setFillClipboard(null);
+      return { placed: 0, skipped: 0 };
+    }
+    const { eligible, skipped } = splitFillTargetsByLeave(targets, leaves, employee.id);
+    if (eligible.length === 0) {
+      pushToast(`${employee.name} 在这些格子对应的日期都已登记请假，无法填充`, 'warning');
+      return { placed: 0, skipped: skipped.length };
+    }
+    const assignment = buildFillAssignment(clip);
+    setSchedules((prev) => {
+      let next = prev;
+      for (const target of eligible) {
+        next = setAssignment(next, weekKey, target.positionId, target.date, assignment);
+      }
+      return next;
+    });
+    return { placed: eligible.length, skipped: skipped.length };
+  }
+
+  /** 一键把模板填满当前定位所在的整行（周一至周日） */
+  function handleFillRow() {
+    const clip = fillClipboard;
+    if (!clip?.anchor) return;
+    const position = positionById.get(clip.anchor.positionId);
+    const employee = employeeById.get(clip.employeeId);
+    if (!position || !employee) return;
+    const targets = getFillRowTargets(position.id, getWeekDates(weekStart));
+    const { placed, skipped } = applyFillTargets(targets, clip);
+    if (placed > 0) {
+      pushToast(
+        `已把 ${employee.name} 填满「${getPositionLabel(position)}」整行共 ${placed} 天${
+          skipped > 0 ? `（跳过 ${skipped} 天请假）` : ''
+        }`,
+        'success',
+      );
+    }
+  }
+
+  /** 一键把模板填满当前定位所在日期的全部岗位 */
+  function handleFillColumn() {
+    const clip = fillClipboard;
+    if (!clip?.anchor) return;
+    const employee = employeeById.get(clip.employeeId);
+    if (!employee) return;
+    if (positions.length === 0) {
+      pushToast('还没有岗位，无法填充', 'warning');
+      return;
+    }
+    const { date } = clip.anchor;
+    const targets = getFillColumnTargets(positions, date);
+    const { placed } = applyFillTargets(targets, clip);
+    if (placed > 0) {
+      pushToast(
+        `已把 ${employee.name} 填满 ${formatMonthDayCN(date)}（${weekdayOfISO(date)}）当天全部 ${placed} 个岗位`,
+        'success',
+      );
+    }
   }
 
   function openAddEmployee(type: EmploymentType) {
@@ -816,6 +965,19 @@ export default function App() {
     },
   });
 
+  // 复制填充模式下按 Esc 退出（桌面端快捷操作）
+  useEffect(() => {
+    if (!fillMode) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setFillMode(false);
+        setFillClipboard(null);
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [fillMode]);
+
   function handleConfirm() {
     const current = confirm;
     if (!current) return;
@@ -833,6 +995,9 @@ export default function App() {
             type="formal"
             employees={formalEmployees}
             dragPayload={dragPayload}
+            fillMode={fillMode}
+            fillSelectedId={fillClipboard?.from === 'pool' ? fillClipboard.employeeId : null}
+            onPickFillEmployee={handlePickFillEmployee}
             isDropAvailable={
               dragPayload?.kind === 'pool' && dragPayload.fromType === 'temp'
             }
@@ -849,6 +1014,9 @@ export default function App() {
             type="temp"
             employees={tempEmployees}
             dragPayload={dragPayload}
+            fillMode={fillMode}
+            fillSelectedId={fillClipboard?.from === 'pool' ? fillClipboard.employeeId : null}
+            onPickFillEmployee={handlePickFillEmployee}
             isDropAvailable={
               dragPayload?.kind === 'pool' && dragPayload.fromType === 'formal'
             }
@@ -883,6 +1051,14 @@ export default function App() {
           exportingExcel={exportingExcel}
           canCopyPreviousWeek={Object.keys(previousWeekSchedule).length > 0}
           onCopyPreviousWeek={handleCopyPreviousWeek}
+          fillMode={fillMode}
+          fillClipboard={fillClipboard}
+          onEnterFillMode={enterFillMode}
+          onExitFillMode={exitFillMode}
+          onFillCell={handleFillCell}
+          onFillRow={handleFillRow}
+          onFillColumn={handleFillColumn}
+          onClearFillTemplate={clearFillTemplate}
           onAddPosition={openAddPosition}
           onEditPosition={openEditPosition}
           onDragOverCell={handleCellDragOver}

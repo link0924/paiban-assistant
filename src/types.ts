@@ -76,3 +76,17 @@ export type DragPayload =
       fromDate: string;
       weekKey: string;
     };
+
+/**
+ * 「复制填充」的剪贴板内容：复制一个班次（含时间段、提前到店标记）或一位员工（只复制姓名），
+ * 然后连续点击格子粘贴，或一键填满整行 / 整列。
+ */
+export interface FillClipboard {
+  employeeId: string;
+  time?: string;
+  early?: boolean;
+  /** 模板来源：排班卡片或左侧员工表 */
+  from: 'card' | 'pool';
+  /** 复制来源或最近一次粘贴的格子；用于「填满整行 / 整列」的定位 */
+  anchor: { positionId: string; date: string } | null;
+}
