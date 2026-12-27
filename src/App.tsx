@@ -46,10 +46,10 @@ import {
 import { computeMonthlyStats } from './lib/stats';
 import {
   buildFillAssignment,
-  getFillColumnTargets,
   getFillRowTargets,
   isEmployeeOnLeave,
   splitFillTargetsByLeave,
+  type FillTarget,
 } from './lib/fill';
 import { loadAppData, saveAppData } from './lib/storage';
 import { AssignmentModal } from './components/AssignmentModal';
@@ -669,9 +669,15 @@ export default function App() {
     setFillClipboard(null);
   }
 
-  /** 复制填充第 1 步：点左侧员工 → 以该员工为模板（只复制姓名） */
+  /** 点左侧员工：普通模式下直接进入粘贴模式并把它当模板；填充模式下则作为待选模板 */
   function handlePickFillEmployee(employee: Employee) {
-    if (!fillMode) return;
+    if (!fillMode) {
+      clearDragState();
+      setSpotlightEmployeeId(null);
+      setFillClipboard({ employeeId: employee.id, from: 'pool', anchor: null });
+      setFillMode(true);
+      return;
+    }
     if (fillClipboard) {
       pushToast('已有模板：点格子粘贴，或点「换模板」重新选择', 'info');
       return;
@@ -764,22 +770,69 @@ export default function App() {
     }
   }
 
-  /** 一键把模板填满当前定位所在日期的全部岗位 */
-  function handleFillColumn() {
+  /**
+   * 粘贴模式下拖出矩形框选后松手：
+   * - 普通模式（strong=false）：只填空格，保留范围内已有班次；
+   * - 强替换模式（strong=true，框选停住不动后触发）：空格和已有班次全部覆盖。
+   * 两种情况都会跳过模板员工已请假的日期。
+   */
+  function handleFillRange(targets: FillTarget[], strong: boolean, anchor: FillTarget | null) {
     const clip = fillClipboard;
-    if (!clip?.anchor) return;
+    if (!clip || targets.length === 0) return;
     const employee = employeeById.get(clip.employeeId);
-    if (!employee) return;
-    if (positions.length === 0) {
-      pushToast('还没有岗位，无法填充', 'warning');
+    if (!employee) {
+      pushToast('模板员工已不存在，请重新选择模板', 'warning');
+      setFillClipboard(null);
       return;
     }
-    const { date } = clip.anchor;
-    const targets = getFillColumnTargets(positions, date);
-    const { placed } = applyFillTargets(targets, clip);
-    if (placed > 0) {
+
+    const { eligible, skipped } = splitFillTargetsByLeave(targets, leaves, employee.id);
+    if (eligible.length === 0) {
+      pushToast(`${employee.name} 在框选日期都已登记请假，无法填充`, 'warning');
+      return;
+    }
+
+    const filledTargets = eligible.filter((target) =>
+      Boolean(getAssignment(schedules, weekKey, target.positionId, target.date)),
+    );
+    const emptyTargets = eligible.filter(
+      (target) => !getAssignment(schedules, weekKey, target.positionId, target.date),
+    );
+    const writeTargets = strong ? eligible : emptyTargets;
+
+    if (writeTargets.length === 0) {
       pushToast(
-        `已把 ${employee.name} 填满 ${formatMonthDayCN(date)}（${weekdayOfISO(date)}）当天全部 ${placed} 个岗位`,
+        `框选范围里没有空格（已有 ${filledTargets.length} 个班次）；停住不动进入「强替换」可覆盖已有班次`,
+        'info',
+      );
+      return;
+    }
+
+    const assignment = buildFillAssignment(clip);
+    setSchedules((prev) => {
+      let next = prev;
+      for (const target of writeTargets) {
+        next = setAssignment(next, weekKey, target.positionId, target.date, assignment);
+      }
+      return next;
+    });
+    if (anchor) {
+      setFillClipboard((prev) => (prev ? { ...prev, anchor } : prev));
+    }
+
+    const skipText = skipped.length > 0 ? `，跳过 ${skipped.length} 格请假` : '';
+    if (strong) {
+      pushToast(
+        `强替换：已将 ${employee.name} 写入 ${writeTargets.length} 格${
+          filledTargets.length > 0 ? `（覆盖 ${filledTargets.length} 个已有班次）` : ''
+        }${skipText}`,
+        'success',
+      );
+    } else {
+      pushToast(
+        `已填充 ${writeTargets.length} 个空格${
+          filledTargets.length > 0 ? `（保留 ${filledTargets.length} 个已有班次）` : ''
+        }${skipText}`,
         'success',
       );
     }
@@ -1057,7 +1110,7 @@ export default function App() {
           onExitFillMode={exitFillMode}
           onFillCell={handleFillCell}
           onFillRow={handleFillRow}
-          onFillColumn={handleFillColumn}
+          onFillRange={handleFillRange}
           onClearFillTemplate={clearFillTemplate}
           onAddPosition={openAddPosition}
           onEditPosition={openEditPosition}

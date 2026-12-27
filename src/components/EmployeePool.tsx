@@ -157,24 +157,20 @@ export function EmployeePool({
                   data-from-type={type}
                   onDragStart={(event) => onDragStartEmployee(event, employee)}
                   onDragEnd={onDragEnd}
-                  onClick={fillMode ? () => onPickFillEmployee(employee) : undefined}
-                  onKeyDown={
-                    fillMode
-                      ? (event) => {
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault();
-                            onPickFillEmployee(employee);
-                          }
-                        }
-                      : undefined
-                  }
-                  role={fillMode ? 'button' : undefined}
-                  tabIndex={fillMode ? 0 : undefined}
-                  aria-label={fillMode ? `选择 ${employee.name} 作为填充模板` : undefined}
+                  onClick={() => onPickFillEmployee(employee)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      onPickFillEmployee(employee);
+                    }
+                  }}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`点击进入复制填充：${employee.name}`}
                   title={
                     fillMode
                       ? `点击选择 ${employee.name} 作为填充模板`
-                      : `${employee.name}（${dragHint}；平板横向拖动卡片或拖右侧手柄）`
+                      : `${employee.name}（${dragHint}；点击可进入复制填充，平板横向拖动卡片或拖右侧手柄）`
                   }
                 >
                   <Avatar name={employee.name} size={34} />

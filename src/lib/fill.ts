@@ -19,9 +19,31 @@ export function getFillRowTargets(positionId: string, dates: string[]): FillTarg
   return dates.map((date) => ({ positionId, date }));
 }
 
-/** 整列目标：某一天的全部岗位格子（按岗位显示顺序） */
-export function getFillColumnTargets(positions: Position[], date: string): FillTarget[] {
-  return positions.map((position) => ({ positionId: position.id, date }));
+/**
+ * 矩形框选目标：按显示顺序的岗位列表 + 一周日期，取 [top..bottom] 行 × [left..right] 列的全部格子。
+ * 行号按岗位在排班表中的显示顺序（0 开始），列号按周一至周日（0 开始）。
+ */
+export function getFillRectTargets(
+  orderedPositions: Position[],
+  dates: string[],
+  start: { row: number; col: number },
+  end: { row: number; col: number },
+): FillTarget[] {
+  const top = Math.min(start.row, end.row);
+  const bottom = Math.max(start.row, end.row);
+  const left = Math.min(start.col, end.col);
+  const right = Math.max(start.col, end.col);
+  const targets: FillTarget[] = [];
+  for (let row = top; row <= bottom; row += 1) {
+    const position = orderedPositions[row];
+    if (!position) continue;
+    for (let col = left; col <= right; col += 1) {
+      const date = dates[col];
+      if (!date) continue;
+      targets.push({ positionId: position.id, date });
+    }
+  }
+  return targets;
 }
 
 /** 该员工在这一天是否已登记请假 */
@@ -35,7 +57,7 @@ export function isEmployeeOnLeave(
 
 /**
  * 从填充目标里剔除「模板员工当天已请假」的格子（请假当天不排班）。
- * 返回可写入的目标与因请假跳过的天数。
+ * 返回可写入的目标与因请假跳过的格子。
  */
 export function splitFillTargetsByLeave(
   targets: FillTarget[],
